@@ -240,4 +240,4 @@ When a malicious request is intercepted, the platform responds with HTTP 403 and
 
 ## 📄 License & Compliance
 
-Developed for enterprise cybersecurity monitoring and API threat protection. Designed in accordance with OWASP API Security guidelines.
+Developed for enterprise cybersecurity monitoring and API threat protection. Designed in accordance with OWASP API Security guidelines and @kavibharathi1001.
