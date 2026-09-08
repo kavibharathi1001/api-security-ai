@@ -185,9 +185,10 @@ with tab_lab:
         if st.button("⚡ Rate Abuse Burst", key="b7_sub", use_container_width=True):
             bl = 0
             for _ in range(20):
-                if requests.get(f"{API_BASE}/data", headers={"User-Agent": "BurstTester/1.0"}).status_code == 403:
+                sc = requests.get(f"{API_BASE}/data", headers={"User-Agent": "BurstTester/1.0"}).status_code
+                if sc in [403, 429]:
                     bl += 1
-            st.error(f"Burst 20 reqs -> {bl} BLOCKED!")
+            st.error(f"Burst 20 reqs -> {bl} THROTTLED/BLOCKED!")
         if st.button("🔐 Brute Force Login", key="b8_sub", use_container_width=True):
             for i in range(5):
                 requests.post(f"{API_BASE}/login", data={"username": "admin", "password": f"wrong_{i}"})
@@ -220,6 +221,8 @@ with tab_lab:
             res_data = res.json()
             if res.status_code == 403:
                 st.error(f"🚨 **DECISION FOR IP `{spoof_ip}`: BLOCKED (HTTP 403)**")
+            elif res.status_code == 429:
+                st.warning(f"⚠️ **DECISION FOR IP `{spoof_ip}`: RATE LIMITED (HTTP 429)**")
             else:
                 st.success(f"✅ **DECISION FOR IP `{spoof_ip}`: ALLOWED (HTTP {res.status_code})**")
 

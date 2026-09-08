@@ -2,10 +2,9 @@ from fastapi import APIRouter, Request, Depends, Form
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.services.detection_service import DetectionService
+from app.services.detection_service import detection_service
 
 router = APIRouter(tags=["Security Operations"])
-detection_service = DetectionService()
 
 # Fake User DB
 USERS = {
@@ -36,7 +35,7 @@ async def login(
     password: str = Form(...),
     db: Session = Depends(get_db)
 ):
-    ip = request.client.host if request.client else "127.0.0.1"
+    ip = request.headers.get("x-forwarded-for") or (request.client.host if request.client else "127.0.0.1")
     
     if username in USERS and USERS[username] == password:
         return {"message": "Login successful ✅"}

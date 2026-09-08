@@ -81,7 +81,7 @@ class DetectionService:
             "risk_score": correlation_res["risk_score"],
             "severity": correlation_res["severity"],
             "action": policy_res["action"],
-            "status_code": 403 if policy_res["action"] == "BLOCK" else 200,
+            "status_code": 403 if policy_res["action"] == "BLOCK" else (429 if policy_res["action"] == "RATE_LIMIT" else 200),
             "detection_source": correlation_res["detection_sources"],
             "evidence": correlation_res["reasons"]
         }
@@ -104,3 +104,7 @@ class DetectionService:
 
     def record_failed_login(self, ip: str):
         self.behavior_detector.record_request(ip=ip, is_failed_login=True)
+
+# Shared Singleton DetectionService Instance
+detection_service = DetectionService()
+

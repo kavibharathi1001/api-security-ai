@@ -7,8 +7,9 @@ class BehaviorDetector:
         # Sliding windows for client tracking
         self.ip_timestamps = defaultdict(list)
         self.ip_failed_logins = defaultdict(list)
-        self.known_bot_user_agents = [
-            "python-requests", "curl/", "wget/", "gobuster", "dirbuster", "nikto", "sqlmap", "nmap", "scrapy"
+        # Dedicated malicious security scanner signatures (excluding standard curl / requests)
+        self.known_scanner_user_agents = [
+            "sqlmap", "nikto", "gobuster", "dirbuster", "nmap", "scrapy", "masscan", "zgrab", "wpscan", "acunetix"
         ]
 
     def record_request(self, ip: str, is_failed_login: bool = False):
@@ -39,7 +40,7 @@ class BehaviorDetector:
         confidence = 0.0
 
         # 1. Brute Force Detection
-        if "login" in endpoint.lower() and failed_logins_count >= 5:
+        if failed_logins_count >= 5:
             behavior_type = "BRUTE_FORCE"
             confidence = min(0.95, 0.60 + (failed_logins_count * 0.05))
             evidence_list.append(f"High login failure rate ({failed_logins_count} failed attempts on authentication endpoint)")
@@ -50,15 +51,13 @@ class BehaviorDetector:
             confidence = min(0.95, 0.60 + (req_per_minute * 0.01))
             evidence_list.append(f"Unusually high request frequency detected ({req_per_10sec} req/10s, {req_per_minute} req/min)")
 
-        # 3. Bot Traffic Detection (Evidence based, not UA alone)
-        bot_ua_match = any(bot_sig in user_agent for bot_sig in self.known_bot_user_agents)
-        missing_headers = "accept" not in extracted_features["headers"] and "user-agent" not in extracted_features["headers"]
-        
-        if bot_ua_match or (req_per_10sec > 8 and bot_ua_match) or missing_headers:
-            if not behavior_type: # only if higher priority threat wasn't flagged
+        # 3. Security Scanner & Bot Traffic Detection (Strict security tool signatures or extreme burst)
+        else:
+            scanner_match = any(sig in user_agent for sig in self.known_scanner_user_agents)
+            if scanner_match:
                 behavior_type = "BOT"
-                confidence = 0.78 if bot_ua_match else 0.85
-            evidence_list.append(f"Automated tool footprint or automated request rate profile detected (UA: '{extracted_features['user_agent'][:30]}')")
+                confidence = 0.90
+                evidence_list.append(f"Malicious security scanner footprint detected in User-Agent ('{extracted_features['user_agent'][:40]}')")
 
         return {
             "detected": behavior_type is not None,
@@ -69,3 +68,4 @@ class BehaviorDetector:
             "req_per_10sec": req_per_10sec,
             "failed_logins_count": failed_logins_count
         }
+

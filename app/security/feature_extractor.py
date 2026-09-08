@@ -7,11 +7,11 @@ class FeatureExtractor:
     def __init__(self):
         # Common SQL keywords & control patterns
         self.sql_patterns = [
-            r"(\b(select|union|insert|update|delete|drop|alter|truncate|exec|execute|concat|char|syscolumns|sysobjects)\b)",
-            r"('|\"|;|\bOR\b\s+[\d'\"]+=[\d'\"]+|\bAND\b\s+[\d'\"]+=[\d'\"]+)",
-            r"(--|/\*|\*/|#)",
-            r"(\bunion\s+all\s+select\b)",
-            r"(' OR '1'='1'|' OR 1=1|admin' --)"
+            r"(\bunion\s+(all\s+)?select\b)",
+            r"('|\"|\b)\s*(or|and)\s+('?1'?\s*=\s*'1'|'?a'?\s*=\s*'a'|1=1)",
+            r"(\b(drop|truncate|alter)\s+(table|database)\b)",
+            r"(--\s*$|/\*.*?\*/|admin'\s*--|'\s*or\s*'1'='1')",
+            r"(\bexec(ute)?\s*\()|(\bselect\b.+\bfrom\b)"
         ]
         
         # XSS indicators
@@ -34,7 +34,7 @@ class FeatureExtractor:
         self.cmd_patterns = [
             r"(;\s*cat\b|;\s*ls\b|;\s*whoami\b|;\s*id\b|;\s*pwd\b|;\s*netcat\b|;\s*nc\b|;\s*curl\b|;\s*wget\b|;\s*bash\b|;\s*sh\b|;\s*cmd\b|;\s*powershell\b)",
             r"(&\s*dir\b|&\s*ipconfig\b|&\s*whoami\b|&&\s*id\b|&&\s*whoami\b|\|\s*whoami\b|\|\s*id\b|\$\(whoami\)|\$\(id\)|`id`|`whoami`)",
-            r"(;\s*cat\s+/etc/passwd|;\s*id\b|;\s*whoami|&dir\b|&ipconfig\b)"
+            r"(\bcat\s+/etc/passwd|;\s*cat\s+/etc/passwd|;\s*id\b|;\s*whoami|&dir\b|&ipconfig\b)"
         ]
 
     async def extract(

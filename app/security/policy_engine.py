@@ -12,10 +12,10 @@ class PolicyEngine:
         severity = correlation_res["severity"]
         attack_type = correlation_res["attack_type"]
 
-        action = "ALLOW"
-        policy_reason = "Risk score is below action threshold."
-
-        if risk_score >= self.risk_high or severity in ["HIGH", "CRITICAL"]:
+        if attack_type == "RATE_ABUSE":
+            action = "RATE_LIMIT"
+            policy_reason = f"Request frequency rate limit exceeded (Risk Score: {risk_score}/100)."
+        elif risk_score >= self.risk_high or severity in ["HIGH", "CRITICAL"]:
             action = "BLOCK"
             policy_reason = f"High/Critical risk score ({risk_score}/100) triggered automated BLOCK policy."
         elif risk_score >= self.risk_medium or severity == "MEDIUM":
@@ -32,3 +32,4 @@ class PolicyEngine:
             "severity": severity,
             "attack_type": attack_type
         }
+

@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.database import init_db, SessionLocal
 from app.config import settings
-from app.services.detection_service import DetectionService
+from app.services.detection_service import detection_service
 from app.services.seed_service import seed_database_if_needed
 
 from app.api.routes_health import router as health_router
@@ -34,8 +34,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Initialize Security Engine Service
-detection_service = DetectionService()
 
 # 🔐 ENTERPRISE SECURITY & TRACEABILITY MIDDLEWARE
 @app.middleware("http")
@@ -72,6 +70,24 @@ async def security_inspection_middleware(request: Request, call_next):
             headers={"X-Request-ID": request_id},
             content={
                 "error": "Blocked by AI Security Platform Policy",
+                "request_id": request_id,
+                "threat_detected": sec_result["threat_detected"],
+                "attack_type": sec_result["attack_type"],
+                "action": sec_result["action"],
+                "confidence": sec_result["confidence"],
+                "risk_score": sec_result["risk_score"],
+                "severity": sec_result["severity"],
+                "reasons": sec_result["reasons"],
+                "detection_sources": sec_result["detection_sources"],
+                "policy_reason": sec_result["policy_reason"]
+            }
+        )
+    elif sec_result["action"] == "RATE_LIMIT":
+        return JSONResponse(
+            status_code=429,
+            headers={"X-Request-ID": request_id, "Retry-After": "60"},
+            content={
+                "error": "Rate Limit Exceeded - Request Throttled",
                 "request_id": request_id,
                 "threat_detected": sec_result["threat_detected"],
                 "attack_type": sec_result["attack_type"],

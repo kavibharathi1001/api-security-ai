@@ -68,14 +68,14 @@ class SignatureDetector:
             ],
             "COMMAND_INJECTION": [
                 {
-                    "pattern": r"(;|\|\||&&|\$\(|`)\s*(whoami|id\b|cat\s+/etc/passwd|nc\s+-e|powershell\b|cmd\.exe)",
+                    "pattern": r"(;|\|\||&&|\$\(|`)\s*(whoami|id\b|cat\b|ls\b|pwd\b|dir\b|ipconfig\b|netcat\b|nc\b|curl\b|wget\b|bash\b|sh\b|cmd\b|powershell\b)",
                     "evidence": "System command execution / shell chaining payload detected",
-                    "confidence": 0.95
+                    "confidence": 0.98
                 },
                 {
-                    "pattern": r"(;\s*ls\b|;\s*dir\b|;\s*ipconfig\b)",
-                    "evidence": "Shell command separator and discovery binary execution detected",
-                    "confidence": 0.88
+                    "pattern": r"(\bcat\s+/etc/passwd|;\s*ls\b|;\s*dir\b|;\s*ipconfig\b)",
+                    "evidence": "Shell command separator or sensitive system binary execution detected",
+                    "confidence": 0.98
                 }
             ]
         }
