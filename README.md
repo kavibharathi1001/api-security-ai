@@ -286,6 +286,31 @@ When a malicious request is intercepted, the platform responds with HTTP `403` a
 ```
 
 ---
+---
+
+# 👨‍💻 Author
+
+### K. Kavibharathi
+
+B.E. Computer Science and Engineering (Cyber Security)
+
+AAA College of Engineering and Technology
+
+Anna University
+
+---
+
+# ⭐ Support
+
+If you found this project useful:
+
+⭐ Star the repository
+
+🍴 Fork the project
+
+📢 Share with others
+
+---
 
 ## 📄 License & Compliance
 
