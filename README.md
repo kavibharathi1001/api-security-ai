@@ -1,3 +1,18 @@
+# 🔐 API Security Monitoring Dashboard
+
+<div align="center">
+
+![Python](https://img.shields.io/badge/Python-3.10+-blue)
+![FastAPI](https://img.shields.io/badge/FastAPI-Backend-green)
+![Streamlit](https://img.shields.io/badge/Streamlit-Dashboard-red)
+![Machine Learning](https://img.shields.io/badge/AI-Threat%20Detection-orange)
+![License](https://img.shields.io/badge/License-MIT-yellow)
+
+### Real-Time API Threat Detection, Monitoring, and Security Analytics Platform
+
+</div>
+
+---
 # 🛡️ Enterprise AI API Security Platform
 
 > **Real-Time API Firewall, Multi-Vector Threat Intelligence, Explainable Risk Scoring & Automated SOC Console**
