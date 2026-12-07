@@ -1,7 +1,8 @@
-from sqlalchemy.orm import Session
-from sqlalchemy import func, desc
-from app.models.security_event import SecurityEvent
 from datetime import datetime, timedelta, timezone
+from sqlalchemy import desc, func
+from sqlalchemy.orm import Session
+from app.models.security_event import SecurityEvent
+
 
 class SecurityEventRepository:
     def __init__(self, db: Session):
@@ -17,7 +18,7 @@ class SecurityEventRepository:
     def get_recent_events(self, limit: int = 50, offset: int = 0):
         return (
             self.db.query(SecurityEvent)
-            .order_by(desc(SecurityEvent.timestamp))
+            .order_by(desc(SecurityEvent.timestamp), desc(SecurityEvent.id))
             .offset(offset)
             .limit(limit)
             .all()
@@ -30,22 +31,22 @@ class SecurityEventRepository:
         return self.db.query(SecurityEvent).filter(SecurityEvent.request_id == request_id).first()
 
     def get_statistics(self, time_window_minutes: int = 60):
-        since_time = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=time_window_minutes)
-        
+        _since_time = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=time_window_minutes)
+
         total_requests = self.db.query(func.count(SecurityEvent.id)).scalar() or 0
-        
+
         threats_detected = (
             self.db.query(func.count(SecurityEvent.id))
             .filter(SecurityEvent.attack_type != "NORMAL")
             .scalar() or 0
         )
-        
+
         blocked_requests = (
             self.db.query(func.count(SecurityEvent.id))
             .filter(SecurityEvent.action == "BLOCK")
             .scalar() or 0
         )
-        
+
         monitored_requests = (
             self.db.query(func.count(SecurityEvent.id))
             .filter(SecurityEvent.action == "MONITOR")
@@ -57,13 +58,12 @@ class SecurityEventRepository:
             .scalar() or 0
         )
 
-        # Attack Breakdown
         attack_counts = (
             self.db.query(SecurityEvent.attack_type, func.count(SecurityEvent.id))
             .group_by(SecurityEvent.attack_type)
             .all()
         )
-        
+
         attack_types_dict = {
             "NORMAL": 0,
             "BOT": 0,
@@ -73,9 +73,14 @@ class SecurityEventRepository:
             "XSS": 0,
             "PATH_TRAVERSAL": 0,
             "COMMAND_INJECTION": 0,
-            "UNKNOWN_ANOMALY": 0
+            "OBJECT_ENUMERATION": 0,
+            "SHADOW_API": 0,
+            "ZOMBIE_API": 0,
+            "PII_EXPOSURE": 0,
+            "AGENT_OBLIGATION_BYPASS": 0,
+            "UNKNOWN_ANOMALY": 0,
         }
-        
+
         for attack_type, count in attack_counts:
             attack_types_dict[attack_type] = count
 
@@ -85,14 +90,13 @@ class SecurityEventRepository:
             "blocked_requests": blocked_requests,
             "monitored_requests": monitored_requests,
             "unique_clients": unique_clients,
-            "attack_types": attack_types_dict
+            "attack_types": attack_types_dict,
         }
 
     def get_recent_time_series(self, limit: int = 20):
-        # Return recent aggregated traffic counts
         events = (
             self.db.query(SecurityEvent)
-            .order_by(desc(SecurityEvent.timestamp))
+            .order_by(desc(SecurityEvent.timestamp), desc(SecurityEvent.id))
             .limit(limit)
             .all()
         )

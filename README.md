@@ -220,7 +220,10 @@ streamlit run dashboard.py
 ## 🐳 Docker Deployment
 
 Launch the complete production stack (FastAPI backend, Streamlit SOC Console, and PostgreSQL database):
-
+```bash
+ ###Api key generation
+ python -c "import secrets; print('SOC_API_KEY=soc_' + secrets.token_urlsafe(32)); print('AGENTIC_ATTESTATION_SECRET=' + secrets.token_hex(32))"
+````
 ```bash
 docker-compose up --build -d
 ```

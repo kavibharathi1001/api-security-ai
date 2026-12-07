@@ -1,5 +1,6 @@
-from typing import Dict, Any
+from typing import Any, Dict
 from app.config import settings
+
 
 class PolicyEngine:
     def __init__(self):
@@ -15,6 +16,9 @@ class PolicyEngine:
         if attack_type == "RATE_ABUSE":
             action = "RATE_LIMIT"
             policy_reason = f"Request frequency rate limit exceeded (Risk Score: {risk_score}/100)."
+        elif attack_type == "AGENT_OBLIGATION_BYPASS":
+            action = "BLOCK"
+            policy_reason = f"Agentic effect-boundary obligation check failed (Risk Score: {risk_score}/100)."
         elif risk_score >= self.risk_high or severity in ["HIGH", "CRITICAL"]:
             action = "BLOCK"
             policy_reason = f"High/Critical risk score ({risk_score}/100) triggered automated BLOCK policy."
@@ -30,6 +34,5 @@ class PolicyEngine:
             "policy_reason": policy_reason,
             "risk_score": risk_score,
             "severity": severity,
-            "attack_type": attack_type
+            "attack_type": attack_type,
         }
-

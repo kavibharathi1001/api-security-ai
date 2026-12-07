@@ -1,8 +1,10 @@
+import json
 import os
-import sys
 import random
+import sys
 from datetime import datetime, timezone
 
+from dotenv import load_dotenv
 import pandas as pd
 import plotly.express as px
 import plotly.graph_objects as go
@@ -10,12 +12,12 @@ import requests
 import streamlit as st
 
 BASE_DIR = os.path.abspath(os.path.dirname(__file__))
+load_dotenv(os.path.join(BASE_DIR, ".env"), override=False)
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
 
 from reports.pdf_generator import PDFReportGenerator
 
-# 1. Page Configuration & Custom CSS
 st.set_page_config(
     page_title="AI API Security Operations Center (SOC)",
     page_icon="🛡️",
@@ -58,14 +60,14 @@ st.markdown("""
         button[data-baseweb="tab"] {
             color: #cbd5e1 !important;
             font-weight: 600 !important;
-            padding: 8px 14px !important;
+            padding: 8px 12px !important;
         }
         button[data-baseweb="tab"][aria-selected="true"] {
             color: #60a5fa !important;
             border-bottom-color: #3b82f6 !important;
         }
         [data-baseweb="tab-list"] {
-            gap: 6px;
+            gap: 4px;
             border-bottom: 1px solid #1e293b;
         }
         hr {
@@ -117,6 +119,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 API_BASE = os.getenv("API_BASE_URL", "http://127.0.0.1:8000")
+DEFAULT_SOC_KEY = os.getenv("SOC_API_KEY", "")
 
 SAMPLE_IPS = [
     "192.168.1.105", "45.33.21.90", "185.220.101.5", "103.25.40.12",
@@ -125,14 +128,21 @@ SAMPLE_IPS = [
 ]
 
 
-def fetch_api(endpoint: str, default=None):
+def _soc_headers(soc_key: str) -> dict:
+    return {"X-SOC-API-Key": soc_key} if soc_key else {}
+
+
+def fetch_api(endpoint: str, default=None, soc_key: str = ""):
     try:
-        res = requests.get(f"{API_BASE}{endpoint}", timeout=3)
+        res = requests.get(f"{API_BASE}{endpoint}", headers=_soc_headers(soc_key), timeout=3)
         if res.status_code == 200:
+            st.session_state["soc_auth_error"] = False
             content_type = res.headers.get("content-type", "")
             if "application/json" in content_type:
                 return res.json()
             return res.text
+        if res.status_code in (401, 403):
+            st.session_state["soc_auth_error"] = True
     except Exception:
         pass
     return default
@@ -165,18 +175,35 @@ def render_sim_feedback(status_code, body, err, expect_block=False):
 
 # Sidebar Controls
 st.sidebar.title("🛡️ API Security Console")
-st.sidebar.caption("Enterprise AI Threat Protection v2.0")
+st.sidebar.caption("Enterprise AI Threat Protection v3.1")
 st.sidebar.markdown("---")
 
 health_data = fetch_api("/health", {}) or {}
 is_online = isinstance(health_data, dict) and health_data.get("status") == "healthy"
+queue_info = health_data.get("audit_queue", {}) if isinstance(health_data, dict) else {}
 
 if is_online:
     st.sidebar.markdown("<span class='status-badge-online'>● BACKEND ONLINE</span>", unsafe_allow_html=True)
-    st.sidebar.caption(f"DB: {health_data.get('database', 'connected')} | Env: {health_data.get('environment', 'development')}")
+    st.sidebar.caption(
+        f"v{health_data.get('version', '3.1.0')} | DB: {health_data.get('database', 'connected')} | Env: {health_data.get('environment', 'development')}"
+    )
+    if isinstance(queue_info, dict) and queue_info:
+        q_depth = queue_info.get("depth", 0)
+        q_max = queue_info.get("maxsize", 2048)
+        q_drop = queue_info.get("dropped", 0)
+        q_mode = queue_info.get("mode", "async")
+        st.sidebar.caption(f"Audit Queue ({q_mode}): {q_depth}/{q_max} | Dropped: {q_drop}")
+        if q_drop > 0:
+            st.sidebar.warning(f"⚠️ Audit queue dropped {q_drop} events!")
 else:
     st.sidebar.markdown("<span class='status-badge-offline'>● BACKEND UNREACHABLE</span>", unsafe_allow_html=True)
     st.sidebar.error("Start backend: uvicorn app.main:app --port 8000")
+
+st.sidebar.markdown("---")
+st.sidebar.subheader("🔐 SOC Access")
+soc_api_key = st.sidebar.text_input("SOC API Key (optional)", value=DEFAULT_SOC_KEY, type="password")
+if st.session_state.get("soc_auth_error"):
+    st.sidebar.error("🔒 SOC Auth Failed (401): Enter valid SOC_API_KEY matching backend .env")
 
 st.sidebar.markdown("---")
 st.sidebar.subheader("📡 Real-Time Auto-Stream")
@@ -191,26 +218,34 @@ if st.sidebar.button("🔄 Sync Telemetry Now", width="stretch"):
     st.rerun()
 
 # Header
-st.markdown("<div class='main-header'>🛡️ Enterprise AI API Security Platform</div>", unsafe_allow_html=True)
-st.markdown("Real-time telemetry, multi-vector threat detection, explainable risk scoring, and multi-IP attack laboratory.")
+st.markdown("<div class='main-header'>🛡️ Enterprise AI API Security Platform v3.1</div>", unsafe_allow_html=True)
+st.markdown(
+    "OWASP API Top 10 (2023) & NIST SP 800-228 detection, OpenAPI spec reconciliation, PII drift scanning, agentic boundary guard, and real-time SOC console."
+)
 st.markdown("---")
 
 
 def render_live_dashboard():
-    stats = fetch_api("/stats", {
-        "total_requests": 0, "threats_detected": 0, "blocked_requests": 0,
-        "monitored_requests": 0, "unique_clients": 0, "attack_types": {},
-    })
+    stats = fetch_api(
+        "/stats",
+        {
+            "total_requests": 0, "threats_detected": 0, "blocked_requests": 0,
+            "monitored_requests": 0, "unique_clients": 0, "attack_types": {},
+        },
+        soc_key=soc_api_key,
+    )
     if not isinstance(stats, dict):
         stats = {
             "total_requests": 0, "threats_detected": 0, "blocked_requests": 0,
             "monitored_requests": 0, "unique_clients": 0, "attack_types": {},
         }
-    recent_events = fetch_api("/events?limit=100", [])
+    recent_events = fetch_api("/events?limit=100", [], soc_key=soc_api_key)
     if not isinstance(recent_events, list):
         recent_events = []
 
-    # Top Metric Cards
+    inventory_payload = fetch_api("/api/inventory", {"endpoints": []}, soc_key=soc_api_key)
+    inventory_rows = inventory_payload.get("endpoints", []) if isinstance(inventory_payload, dict) else []
+
     m1, m2, m3, m4, m5 = st.columns(5)
     m1.metric("Total Requests Processed", stats.get("total_requests", 0))
     m2.metric("Threats Intercepted 🚨", stats.get("threats_detected", 0))
@@ -220,10 +255,10 @@ def render_live_dashboard():
 
     st.markdown("---")
 
-    # Main Tool Tabs (concise labels to prevent horizontal clipping)
-    tab_lab, tab_telemetry, tab_events, tab_inspector, tab_reports = st.tabs([
+    tab_lab, tab_telemetry, tab_inventory, tab_events, tab_inspector, tab_reports = st.tabs([
         "🚀 Attack Simulator",
         "📈 Live Telemetry",
+        "🧭 API Inventory & PII",
         "📋 Audit Log & IPs",
         "🔎 Decision Inspector",
         "📄 Reports & Export",
@@ -234,13 +269,10 @@ def render_live_dashboard():
     # ==========================================
     with tab_lab:
         st.subheader("🌐 Multi-IP Distributed Attack Simulator")
-        st.markdown("Simulate real-world traffic originating from multiple distinct client IP addresses across different subnets.")
-
         sim_col1, sim_col2 = st.columns([1, 1])
 
         with sim_col1:
             st.markdown("#### 🤖 Scenario 1: Distributed Botnet Attack (10 Distinct IPs)")
-            st.markdown("Fires malicious requests from 10 distinct IP addresses (SQLi, XSS, Path Traversal, Cmd Injection, Bot).")
             if st.button("🔥 Launch Multi-IP Botnet Attack", width="stretch"):
                 with st.spinner("Simulating distributed botnet attack across 10 IPs..."):
                     results = []
@@ -266,7 +298,6 @@ def render_live_dashboard():
 
         with sim_col2:
             st.markdown("#### 👥 Scenario 2: Mixed Real-World Traffic Load (30 Requests)")
-            st.markdown("Simulates realistic production traffic with ~65% normal user traffic and ~35% attacker payloads across 12 IPs.")
             if st.button("⚡ Run Mixed Load Simulation", width="stretch"):
                 with st.spinner("Generating 30 mixed traffic requests..."):
                     blocked = 0
@@ -296,7 +327,7 @@ def render_live_dashboard():
                     st.success(f"👥 Mixed Load Complete! 30 requests sent -> {allowed} ALLOWED, {blocked} BLOCKED across 12 IPs.")
 
         st.markdown("---")
-        st.subheader("⚡ 1-Click Single Target Attack Simulator")
+        st.subheader("⚡ 1-Click Single Target & OWASP v3.0 Attack Simulator")
 
         b1, b2, b3, b4 = st.columns(4)
         with b1:
@@ -306,6 +337,9 @@ def render_live_dashboard():
             if st.button("💉 SQL Injection", width="stretch"):
                 sc, body, err = send_sim_request("GET", "/data", params={"id": "1' OR '1'='1' --"}, headers={"User-Agent": "Mozilla/5.0"})
                 render_sim_feedback(sc, body, err, expect_block=True)
+            if st.button("👻 Shadow API Probe", width="stretch"):
+                sc, body, err = send_sim_request("GET", "/internal/shadow-export", headers={"User-Agent": "Mozilla/5.0"})
+                render_sim_feedback(sc, body, err, expect_block=False)
 
         with b2:
             if st.button("⚠️ XSS Injection", width="stretch"):
@@ -314,6 +348,9 @@ def render_live_dashboard():
             if st.button("📁 Path Traversal", width="stretch"):
                 sc, body, err = send_sim_request("GET", "/data", params={"file": "../../../../etc/passwd"}, headers={"User-Agent": "Mozilla/5.0"})
                 render_sim_feedback(sc, body, err, expect_block=True)
+            if st.button("🧟 Zombie API Probe", width="stretch"):
+                sc, body, err = send_sim_request("GET", "/api/v1/legacy", headers={"User-Agent": "Mozilla/5.0"})
+                render_sim_feedback(sc, body, err, expect_block=False)
 
         with b3:
             if st.button("💻 Command Injection", width="stretch"):
@@ -322,6 +359,38 @@ def render_live_dashboard():
             if st.button("🤖 Bot Crawler UA", width="stretch"):
                 sc, body, err = send_sim_request("GET", "/data", headers={"User-Agent": "sqlmap/1.5.2#stable"})
                 render_sim_feedback(sc, body, err, expect_block=True)
+            if st.button("🛡️ Agentic Guard Bypass", width="stretch"):
+                sc, body, err = send_sim_request(
+                    "POST",
+                    "/mcp/tools/execute",
+                    headers={"User-Agent": "LangGraph-Agent/1.0", "X-Agent-Id": "agent-rogue-01", "X-Delegated-User": "alice"},
+                )
+                render_sim_feedback(sc, body, err, expect_block=True)
+            if st.button("✅ Attested Agent Call", width="stretch"):
+                asc, abody, aerr = send_sim_request(
+                    "POST",
+                    "/api/agentic/attest",
+                    headers=_soc_headers(soc_api_key),
+                    json={
+                        "agent_id": "agent-verified-01",
+                        "delegated_user": "alice",
+                        "obligations": ["authz_verified", "dlp_scanned", "human_approved"],
+                    },
+                )
+                if aerr or asc != 200 or not isinstance(abody, dict) or "token" not in abody:
+                    render_sim_feedback(asc, abody, aerr, expect_block=False)
+                else:
+                    sc, body, err = send_sim_request(
+                        "POST",
+                        "/mcp/tools/execute",
+                        headers={
+                            "User-Agent": "LangGraph-Agent/1.0",
+                            "X-Agent-Id": "agent-verified-01",
+                            "X-Delegated-User": "alice",
+                            "X-Obligation-Token": abody["token"],
+                        },
+                    )
+                    render_sim_feedback(sc, body, err, expect_block=False)
 
         with b4:
             if st.button("⚡ Rate Abuse Burst", width="stretch"):
@@ -337,6 +406,12 @@ def render_live_dashboard():
                     sc, _, _ = send_sim_request("POST", "/login", data={"username": "admin", "password": f"wrong_{i}"})
                     statuses.append(sc)
                 st.error(f"6 Login Attempts -> Statuses: {statuses}")
+            if st.button("🔢 Object Enumeration (BOLA)", width="stretch"):
+                statuses = []
+                for uid in range(1, 18):
+                    sc, _, _ = send_sim_request("GET", f"/users/{uid}", headers={"User-Agent": "Mozilla/5.0"})
+                    statuses.append(sc)
+                st.error(f"17 Object IDs Queried -> Last Status: {statuses[-1]}")
 
         st.markdown("---")
         st.subheader("🧪 Custom Multi-IP Payload Inspector")
@@ -351,7 +426,6 @@ def render_live_dashboard():
 
             custom_ua = st.text_input("User-Agent", value="Mozilla/5.0 (Windows NT 10.0; Win64; x64)")
             custom_payload_str = st.text_area("Payload Query / Body", value="id=1' OR '1'='1' --")
-
             submit_payload = st.form_submit_button("🔍 Test Firewall & Inspect Decision", width="stretch")
 
         if submit_payload:
@@ -458,7 +532,42 @@ def render_live_dashboard():
         st.plotly_chart(fig_gauge, width="stretch")
 
     # ==========================================
-    # TAB 3: AUDIT LOG & TOP ATTACKER MATRIX
+    # TAB 3: API INVENTORY, PII DRIFT & AGENTIC GUARD
+    # ==========================================
+    with tab_inventory:
+        st.subheader("🧭 Live OpenAPI Inventory & PII Drift Monitor (OWASP API9 / API3)")
+        inv_col1, inv_col2, inv_col3, inv_col4 = st.columns(4)
+        declared_cnt = sum(1 for r in inventory_rows if r.get("status") == "DECLARED")
+        shadow_cnt = sum(1 for r in inventory_rows if r.get("status") == "SHADOW_API")
+        zombie_cnt = sum(1 for r in inventory_rows if r.get("status") == "ZOMBIE_API")
+        pii_cnt = sum(1 for r in inventory_rows if r.get("pii_tags"))
+
+        inv_col1.metric("Declared Endpoints", declared_cnt)
+        inv_col2.metric("Shadow APIs (API9)", shadow_cnt)
+        inv_col3.metric("Zombie APIs (API9)", zombie_cnt)
+        inv_col4.metric("Endpoints w/ PII Drift", pii_cnt)
+
+        if inventory_rows:
+            df_inv = pd.DataFrame(inventory_rows)
+            if "pii_tags" in df_inv.columns:
+                df_inv["pii_tags"] = df_inv["pii_tags"].apply(lambda x: ", ".join(x) if isinstance(x, list) and x else "None")
+            st.dataframe(df_inv, width="stretch")
+        else:
+            st.info("No live endpoint inventory recorded yet. Trigger traffic in Attack Simulator to populate.")
+
+        st.markdown("---")
+        st.subheader("🛡️ Agentic / MCP Effect-Boundary Blocks (OWASP API5:2023)")
+        agent_blocks = [e for e in recent_events if e.get("attack_type") == "AGENT_OBLIGATION_BYPASS"]
+        if agent_blocks:
+            st.dataframe(
+                pd.DataFrame(agent_blocks)[["timestamp", "request_id", "ip_address", "endpoint", "risk_score", "action", "evidence"]],
+                width="stretch",
+            )
+        else:
+            st.info("No Agentic Guard boundary violations logged yet.")
+
+    # ==========================================
+    # TAB 4: AUDIT LOG & TOP ATTACKER MATRIX
     # ==========================================
     with tab_events:
         st.subheader("🌐 Top Attacker IP Threat Matrix")
@@ -496,7 +605,7 @@ def render_live_dashboard():
             st.info("No security audit logs available.")
 
     # ==========================================
-    # TAB 4: EXPLAINABLE DECISION INSPECTOR
+    # TAB 5: EXPLAINABLE DECISION INSPECTOR
     # ==========================================
     with tab_inspector:
         st.subheader("🔎 Forensic Threat Decision Inspector")
@@ -541,15 +650,15 @@ def render_live_dashboard():
             st.info("No events logged for inspection.")
 
     # ==========================================
-    # TAB 5: REPORT GENERATOR & EXPORT
+    # TAB 6: REPORT GENERATOR & EXPORT (TXT, CSV, PDF, SARIF 2.1.0)
     # ==========================================
     with tab_reports:
         st.subheader("📄 Security Audit Report Exporter")
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-        rc1, rc2, rc3 = st.columns(3)
+        rc1, rc2, rc3, rc4 = st.columns(4)
 
         with rc1:
-            txt_data = fetch_api("/reports/txt", "Backend offline - unable to generate TXT report.")
+            txt_data = fetch_api("/reports/txt", "Backend offline - unable to generate TXT report.", soc_key=soc_api_key)
             st.download_button(
                 "📥 Download TXT Audit Report",
                 data=str(txt_data),
@@ -560,7 +669,7 @@ def render_live_dashboard():
             )
 
         with rc2:
-            csv_data = fetch_api("/reports/csv", "id,timestamp\n")
+            csv_data = fetch_api("/reports/csv", "id,timestamp\n", soc_key=soc_api_key)
             st.download_button(
                 "📊 Download CSV Audit Events",
                 data=str(csv_data),
@@ -579,6 +688,18 @@ def render_live_dashboard():
                 file_name=f"executive_security_report_{stamp}.pdf",
                 mime="application/pdf",
                 width="stretch",
+            )
+
+        with rc4:
+            sarif_data = fetch_api("/reports/sarif", {"version": "2.1.0", "runs": []}, soc_key=soc_api_key)
+            sarif_json = json.dumps(sarif_data, indent=2) if isinstance(sarif_data, dict) else str(sarif_data)
+            st.download_button(
+                "🛡️ Download SARIF 2.1.0",
+                data=sarif_json,
+                file_name=f"api_security_findings_{stamp}.sarif",
+                mime="application/sarif+json",
+                width="stretch",
+                disabled=not is_online,
             )
 
 

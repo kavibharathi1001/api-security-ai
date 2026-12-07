@@ -1,5 +1,6 @@
-from typing import Dict, Any
+from typing import Any, Dict, Optional
 from app.security.risk_engine import RiskEngine
+
 
 class CorrelationEngine:
     def __init__(self):
@@ -10,14 +11,18 @@ class CorrelationEngine:
         extracted_features: Dict[str, Any],
         signature_res: Dict[str, Any],
         behavior_res: Dict[str, Any],
-        anomaly_res: Dict[str, Any]
+        anomaly_res: Dict[str, Any],
+        spec_res: Optional[Dict[str, Any]] = None,
+        agentic_res: Optional[Dict[str, Any]] = None,
+        pii_res: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        
-        # Calculate risk and severity using multi-vector evidence
         risk_analysis = self.risk_engine.calculate_risk(
             signature_res=signature_res,
             behavior_res=behavior_res,
-            anomaly_res=anomaly_res
+            anomaly_res=anomaly_res,
+            spec_res=spec_res,
+            agentic_res=agentic_res,
+            pii_res=pii_res,
         )
 
         return {
@@ -30,5 +35,8 @@ class CorrelationEngine:
             "detection_sources": risk_analysis["detection_sources"],
             "signature_details": signature_res,
             "behavior_details": behavior_res,
-            "anomaly_details": anomaly_res
+            "anomaly_details": anomaly_res,
+            "spec_details": spec_res or {},
+            "agentic_details": agentic_res or {},
+            "pii_details": pii_res or {},
         }

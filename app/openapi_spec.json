@@ -1,0 +1,69 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "AI API Security Platform",
+    "version": "3.0.0"
+  },
+  "paths": {
+    "/data": {
+      "get": {
+        "summary": "Retrieve protected resource",
+        "deprecated": false
+      }
+    },
+    "/login": {
+      "post": {
+        "summary": "Authenticate user credentials",
+        "deprecated": false
+      }
+    },
+    "/analyze": {
+      "post": {
+        "summary": "Analyze arbitrary request payload",
+        "deprecated": false
+      }
+    },
+    "/test": {
+      "get": {
+        "summary": "Operational health probe",
+        "deprecated": false
+      }
+    },
+    "/users/{user_id}": {
+      "get": {
+        "summary": "Retrieve user profile by ID",
+        "deprecated": false
+      }
+    },
+    "/orders/{order_id}": {
+      "get": {
+        "summary": "Retrieve order details by ID",
+        "deprecated": false
+      }
+    },
+    "/admin/users": {
+      "get": {
+        "summary": "Admin user listing (Agentic Guard protected)",
+        "deprecated": false
+      }
+    },
+    "/exports/users": {
+      "get": {
+        "summary": "Bulk user export (Agentic Guard protected)",
+        "deprecated": false
+      }
+    },
+    "/mcp/tools/execute": {
+      "post": {
+        "summary": "MCP tool execution boundary (Agentic Guard protected)",
+        "deprecated": false
+      }
+    },
+    "/api/v1/legacy": {
+      "get": {
+        "summary": "Deprecated legacy endpoint",
+        "deprecated": true
+      }
+    }
+  }
+}

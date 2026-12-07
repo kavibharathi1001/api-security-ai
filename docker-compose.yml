@@ -10,8 +10,12 @@ services:
     environment:
       - ENVIRONMENT=production
       - DATABASE_URL=postgresql://secuser:secpass@db:5432/api_security
+      - REDIS_URL=redis://redis:6379/0
+      - SYNC_AUDIT_LOGGING=false
     depends_on:
       db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     restart: always
 
@@ -25,6 +29,18 @@ services:
       - API_BASE_URL=http://api-backend:8000
     depends_on:
       - api-backend
+    restart: always
+
+  redis:
+    image: redis:7-alpine
+    container_name: api_security_redis
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
     restart: always
 
   db:
