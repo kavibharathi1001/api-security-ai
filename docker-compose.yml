@@ -1,0 +1,49 @@
+version: '3.8'
+
+services:
+  api-backend:
+    build: .
+    container_name: api_security_backend
+    command: uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 4
+    ports:
+      - "8000:8000"
+    environment:
+      - ENVIRONMENT=production
+      - DATABASE_URL=postgresql://secuser:secpass@db:5432/api_security
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: always
+
+  dashboard:
+    build: .
+    container_name: api_security_dashboard
+    command: streamlit run dashboard.py --server.port 8501 --server.address 0.0.0.0
+    ports:
+      - "8501:8501"
+    environment:
+      - API_BASE_URL=http://api-backend:8000
+    depends_on:
+      - api-backend
+    restart: always
+
+  db:
+    image: postgres:15-alpine
+    container_name: api_security_postgres
+    environment:
+      POSTGRES_DB: api_security
+      POSTGRES_USER: secuser
+      POSTGRES_PASSWORD: secpass
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U secuser -d api_security"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: always
+
+volumes:
+  postgres_data:

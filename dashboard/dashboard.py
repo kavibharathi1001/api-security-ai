@@ -1,0 +1,570 @@
+import os
+import sys
+import random
+from datetime import datetime, timezone
+
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import requests
+import streamlit as st
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
+from reports.pdf_generator import PDFReportGenerator
+
+# 1. Page Configuration & Custom CSS
+st.set_page_config(
+    page_title="AI API Security Operations Center (SOC)",
+    page_icon="🛡️",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
+
+st.markdown("""
+    <style>
+        .stApp {
+            background-color: #0b0f19;
+            color: #f1f5f9;
+        }
+        [data-testid="stHeader"] {
+            background-color: rgba(11, 15, 25, 0.9);
+            border-bottom: 1px solid #1e293b;
+        }
+        [data-testid="stSidebar"] {
+            background-color: #111827;
+            border-right: 1px solid #1e293b;
+        }
+        [data-testid="stSidebar"] * {
+            color: #e2e8f0;
+        }
+        [data-testid="stMetric"] {
+            background-color: #111827;
+            border: 1px solid #1e293b;
+            border-radius: 10px;
+            padding: 14px 18px;
+        }
+        [data-testid="stMetricLabel"] p {
+            color: #94a3b8 !important;
+            font-size: 0.85rem !important;
+            font-weight: 600 !important;
+        }
+        [data-testid="stMetricValue"] {
+            color: #f8fafc !important;
+            font-weight: 700 !important;
+        }
+        button[data-baseweb="tab"] {
+            color: #cbd5e1 !important;
+            font-weight: 600 !important;
+            padding: 8px 14px !important;
+        }
+        button[data-baseweb="tab"][aria-selected="true"] {
+            color: #60a5fa !important;
+            border-bottom-color: #3b82f6 !important;
+        }
+        [data-baseweb="tab-list"] {
+            gap: 6px;
+            border-bottom: 1px solid #1e293b;
+        }
+        hr {
+            border-color: #1e293b !important;
+            margin: 1rem 0 !important;
+        }
+        .main-header {
+            font-size: 2.1rem;
+            font-weight: 800;
+            background: linear-gradient(90deg, #3b82f6, #60a5fa, #93c5fd);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin-bottom: 0.2rem;
+        }
+        .status-badge-online {
+            display: inline-block;
+            background-color: rgba(34, 197, 94, 0.15);
+            color: #4ade80 !important;
+            padding: 4px 12px;
+            border-radius: 9999px;
+            border: 1px solid rgba(74, 222, 128, 0.35);
+            font-weight: 600;
+            font-size: 0.85rem;
+        }
+        .status-badge-offline {
+            display: inline-block;
+            background-color: rgba(239, 68, 68, 0.15);
+            color: #f87171 !important;
+            padding: 4px 12px;
+            border-radius: 9999px;
+            border: 1px solid rgba(248, 113, 113, 0.35);
+            font-weight: 600;
+            font-size: 0.85rem;
+        }
+        .stButton > button, .stDownloadButton > button {
+            border-radius: 8px;
+            font-weight: 600;
+            border: 1px solid #334155;
+            background-color: #1e293b;
+            color: #f8fafc;
+            transition: all 0.2s ease;
+        }
+        .stButton > button:hover, .stDownloadButton > button:hover {
+            border-color: #3b82f6;
+            background-color: #1e3a5f;
+            transform: translateY(-1px);
+        }
+    </style>
+""", unsafe_allow_html=True)
+
+API_BASE = os.getenv("API_BASE_URL", "http://127.0.0.1:8000")
+
+SAMPLE_IPS = [
+    "192.168.1.105", "45.33.21.90", "185.220.101.5", "103.25.40.12",
+    "198.51.100.44", "203.0.113.195", "104.28.15.22", "192.0.2.14",
+    "188.166.45.11", "172.67.180.99", "192.168.1.50", "10.0.0.88",
+]
+
+
+def fetch_api(endpoint: str, default=None):
+    try:
+        res = requests.get(f"{API_BASE}{endpoint}", timeout=3)
+        if res.status_code == 200:
+            content_type = res.headers.get("content-type", "")
+            if "application/json" in content_type:
+                return res.json()
+            return res.text
+    except Exception:
+        pass
+    return default
+
+
+def send_sim_request(method: str, path: str, **kwargs):
+    try:
+        kwargs.setdefault("timeout", 5)
+        res = requests.request(method, f"{API_BASE}{path}", **kwargs)
+        try:
+            body = res.json()
+        except Exception:
+            body = {"raw_response": res.text}
+        return res.status_code, body, None
+    except Exception as ex:
+        return None, None, str(ex)
+
+
+def render_sim_feedback(status_code, body, err, expect_block=False):
+    if err:
+        st.error(f"Request failed: {err}")
+        return
+    if status_code in (403, 429):
+        st.error(f"Status {status_code} ({'RATE_LIMIT' if status_code == 429 else 'BLOCKED'}): {body}")
+    elif expect_block:
+        st.warning(f"Status {status_code}: {body}")
+    else:
+        st.success(f"Status {status_code}: {body}")
+
+
+# Sidebar Controls
+st.sidebar.title("🛡️ API Security Console")
+st.sidebar.caption("Enterprise AI Threat Protection v2.0")
+st.sidebar.markdown("---")
+
+health_data = fetch_api("/health", {}) or {}
+is_online = isinstance(health_data, dict) and health_data.get("status") == "healthy"
+
+if is_online:
+    st.sidebar.markdown("<span class='status-badge-online'>● BACKEND ONLINE</span>", unsafe_allow_html=True)
+    st.sidebar.caption(f"DB: {health_data.get('database', 'connected')} | Env: {health_data.get('environment', 'development')}")
+else:
+    st.sidebar.markdown("<span class='status-badge-offline'>● BACKEND UNREACHABLE</span>", unsafe_allow_html=True)
+    st.sidebar.error("Start backend: uvicorn app.main:app --port 8000")
+
+st.sidebar.markdown("---")
+st.sidebar.subheader("📡 Real-Time Auto-Stream")
+auto_stream = st.sidebar.checkbox("Enable Live Telemetry Stream (3s)", value=False, key="chk_stream_sub")
+
+st.sidebar.markdown("---")
+st.sidebar.subheader("⚙️ Defense Thresholds")
+block_threshold = st.sidebar.slider("Alert / Gauge Threshold", min_value=30, max_value=90, value=60, step=5, key="sld_block_sub")
+
+st.sidebar.markdown("---")
+if st.sidebar.button("🔄 Sync Telemetry Now", key="btn_sync_sub", width="stretch"):
+    st.rerun()
+
+# Header
+st.markdown("<div class='main-header'>🛡️ Enterprise AI API Security Platform</div>", unsafe_allow_html=True)
+st.markdown("Real-time telemetry, multi-vector threat detection, explainable risk scoring, and multi-IP attack laboratory.")
+st.markdown("---")
+
+
+def render_live_dashboard():
+    stats = fetch_api("/stats", {
+        "total_requests": 0, "threats_detected": 0, "blocked_requests": 0,
+        "monitored_requests": 0, "unique_clients": 0, "attack_types": {},
+    })
+    if not isinstance(stats, dict):
+        stats = {
+            "total_requests": 0, "threats_detected": 0, "blocked_requests": 0,
+            "monitored_requests": 0, "unique_clients": 0, "attack_types": {},
+        }
+    recent_events = fetch_api("/events?limit=100", [])
+    if not isinstance(recent_events, list):
+        recent_events = []
+
+    m1, m2, m3, m4, m5 = st.columns(5)
+    m1.metric("Total Requests Processed", stats.get("total_requests", 0))
+    m2.metric("Threats Intercepted 🚨", stats.get("threats_detected", 0))
+    m3.metric("Blocked Requests ⛔", stats.get("blocked_requests", 0))
+    m4.metric("Monitored Requests 👁️", stats.get("monitored_requests", 0))
+    m5.metric("Unique Client IPs 🌐", stats.get("unique_clients", 0))
+
+    st.markdown("---")
+
+    tab_lab, tab_telemetry, tab_events, tab_inspector, tab_reports = st.tabs([
+        "🚀 Attack Simulator",
+        "📈 Live Telemetry",
+        "📋 Audit Log & IPs",
+        "🔎 Decision Inspector",
+        "📄 Reports & Export",
+    ])
+
+    with tab_lab:
+        st.subheader("🌐 Multi-IP Distributed Attack Simulator")
+        sim_col1, sim_col2 = st.columns([1, 1])
+
+        with sim_col1:
+            st.markdown("#### 🤖 Scenario 1: Distributed Botnet Attack (10 Distinct IPs)")
+            if st.button("🔥 Launch Multi-IP Botnet Attack", key="btn_botnet_sub", width="stretch"):
+                with st.spinner("Simulating distributed botnet attack across 10 IPs..."):
+                    results = []
+                    for ip in SAMPLE_IPS[:10]:
+                        atk_choice = random.choice(["sqli", "xss", "traversal", "cmd", "bot"])
+                        headers = {"User-Agent": "Mozilla/5.0", "x-forwarded-for": ip}
+                        if atk_choice == "sqli":
+                            sc, _, err = send_sim_request("GET", "/data", params={"id": "1' OR '1'='1' --"}, headers=headers)
+                        elif atk_choice == "xss":
+                            sc, _, err = send_sim_request("GET", "/data", params={"search": "<script>alert('xss')</script>"}, headers=headers)
+                        elif atk_choice == "traversal":
+                            sc, _, err = send_sim_request("GET", "/data", params={"file": "../../../../etc/passwd"}, headers=headers)
+                        elif atk_choice == "cmd":
+                            sc, _, err = send_sim_request("GET", "/data", params={"cmd": "cat /etc/passwd; id"}, headers=headers)
+                        else:
+                            sc, _, err = send_sim_request("GET", "/data", headers={"User-Agent": "sqlmap/1.5.2#stable", "x-forwarded-for": ip})
+                        results.append((ip, sc if sc is not None else f"ERR: {err}", atk_choice.upper()))
+                st.session_state["botnet_results_sub"] = results
+
+            if "botnet_results_sub" in st.session_state:
+                st.error("🚨 Multi-IP Botnet Attack Executed!")
+                st.dataframe(pd.DataFrame(st.session_state["botnet_results_sub"], columns=["Client IP", "HTTP Status", "Attack Type"]), width="stretch")
+
+        with sim_col2:
+            st.markdown("#### 👥 Scenario 2: Mixed Real-World Traffic Load (30 Requests)")
+            if st.button("⚡ Run Mixed Load Simulation", key="btn_mixed_sub", width="stretch"):
+                with st.spinner("Generating 30 mixed traffic requests..."):
+                    blocked = 0
+                    allowed = 0
+                    errors = 0
+                    for _ in range(30):
+                        ip = random.choice(SAMPLE_IPS)
+                        is_attack = random.random() < 0.35
+                        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0)", "x-forwarded-for": ip}
+                        if is_attack:
+                            sc, _, err = send_sim_request("GET", "/data", params={"id": "1' OR '1'='1' --"}, headers=headers)
+                        else:
+                            sc, _, err = send_sim_request("GET", "/data", headers=headers)
+                        if err or sc is None:
+                            errors += 1
+                        elif sc in (403, 429):
+                            blocked += 1
+                        else:
+                            allowed += 1
+                st.session_state["mixed_summary_sub"] = (allowed, blocked, errors)
+
+            if "mixed_summary_sub" in st.session_state:
+                allowed, blocked, errors = st.session_state["mixed_summary_sub"]
+                if errors:
+                    st.warning(f"30 requests attempted -> {allowed} ALLOWED, {blocked} BLOCKED, {errors} FAILED.")
+                else:
+                    st.success(f"👥 Mixed Load Complete! 30 requests sent -> {allowed} ALLOWED, {blocked} BLOCKED across 12 IPs.")
+
+        st.markdown("---")
+        st.subheader("⚡ 1-Click Single Target Attack Simulator")
+        b1, b2, b3, b4 = st.columns(4)
+        with b1:
+            if st.button("🚀 Normal Request", key="b1_sub", width="stretch"):
+                sc, body, err = send_sim_request("GET", "/data", headers={"x-api-key": "user1-key", "User-Agent": "Mozilla/5.0"})
+                render_sim_feedback(sc, body, err, expect_block=False)
+            if st.button("💉 SQL Injection", key="b2_sub", width="stretch"):
+                sc, body, err = send_sim_request("GET", "/data", params={"id": "1' OR '1'='1' --"}, headers={"User-Agent": "Mozilla/5.0"})
+                render_sim_feedback(sc, body, err, expect_block=True)
+
+        with b2:
+            if st.button("⚠️ XSS Injection", key="b3_sub", width="stretch"):
+                sc, body, err = send_sim_request("GET", "/data", params={"search": "<script>alert('xss')</script>"}, headers={"User-Agent": "Mozilla/5.0"})
+                render_sim_feedback(sc, body, err, expect_block=True)
+            if st.button("📁 Path Traversal", key="b4_sub", width="stretch"):
+                sc, body, err = send_sim_request("GET", "/data", params={"file": "../../../../etc/passwd"}, headers={"User-Agent": "Mozilla/5.0"})
+                render_sim_feedback(sc, body, err, expect_block=True)
+
+        with b3:
+            if st.button("💻 Command Injection", key="b5_sub", width="stretch"):
+                sc, body, err = send_sim_request("GET", "/data", params={"cmd": "cat /etc/passwd; id"}, headers={"User-Agent": "Mozilla/5.0"})
+                render_sim_feedback(sc, body, err, expect_block=True)
+            if st.button("🤖 Bot Crawler UA", key="b6_sub", width="stretch"):
+                sc, body, err = send_sim_request("GET", "/data", headers={"User-Agent": "sqlmap/1.5.2#stable"})
+                render_sim_feedback(sc, body, err, expect_block=True)
+
+        with b4:
+            if st.button("⚡ Rate Abuse Burst", key="b7_sub", width="stretch"):
+                bl = 0
+                for _ in range(20):
+                    sc, _, _ = send_sim_request("GET", "/data", headers={"User-Agent": "BurstTester/1.0"})
+                    if sc in (403, 429):
+                        bl += 1
+                st.error(f"Burst 20 reqs -> {bl} THROTTLED/BLOCKED!")
+            if st.button("🔐 Brute Force Login", key="b8_sub", width="stretch"):
+                statuses = []
+                for i in range(6):
+                    sc, _, _ = send_sim_request("POST", "/login", data={"username": "admin", "password": f"wrong_{i}"})
+                    statuses.append(sc)
+                st.error(f"6 Login Attempts -> Statuses: {statuses}")
+
+        st.markdown("---")
+        st.subheader("🧪 Custom Multi-IP Payload Inspector")
+        with st.form("custom_multi_ip_form_sub"):
+            c_ip, c_meth, c_end = st.columns([2, 1, 2])
+            with c_ip:
+                spoof_ip = st.text_input("Client IP (X-Forwarded-For)", value="198.51.100.77", key="spf_ip_sub")
+            with c_meth:
+                req_method = st.selectbox("Method", ["GET", "POST", "PUT", "DELETE"], key="spf_meth_sub")
+            with c_end:
+                req_endpoint = st.text_input("Endpoint Path", value="/data", key="spf_end_sub")
+
+            custom_ua = st.text_input("User-Agent", value="Mozilla/5.0 (Windows NT 10.0; Win64; x64)", key="spf_ua_sub")
+            custom_payload_str = st.text_area("Payload Query / Body", value="id=1' OR '1'='1' --", key="spf_pay_sub")
+
+            submit_payload = st.form_submit_button("🔍 Test Firewall & Inspect Decision", width="stretch")
+
+        if submit_payload:
+            normalized_ep = req_endpoint if req_endpoint.startswith("/") else f"/{req_endpoint}"
+            hdrs = {"User-Agent": custom_ua, "x-forwarded-for": spoof_ip}
+            if req_method in ("GET", "DELETE"):
+                target = f"{normalized_ep}?{custom_payload_str}" if custom_payload_str.strip() else normalized_ep
+                sc, res_data, err = send_sim_request(req_method, target, headers=hdrs)
+            else:
+                sc, res_data, err = send_sim_request(req_method, normalized_ep, data=custom_payload_str, headers=hdrs)
+
+            if err:
+                st.error(f"Request execution failed: {err}")
+            else:
+                if sc == 403:
+                    st.error(f"🚨 **DECISION FOR IP `{spoof_ip}`: BLOCKED (HTTP 403)**")
+                elif sc == 429:
+                    st.warning(f"⚠️ **DECISION FOR IP `{spoof_ip}`: RATE LIMITED (HTTP 429)**")
+                else:
+                    st.success(f"✅ **DECISION FOR IP `{spoof_ip}`: ALLOWED (HTTP {sc})**")
+
+                res_cols1, res_cols2 = st.columns(2)
+                with res_cols1:
+                    st.json(res_data)
+                with res_cols2:
+                    if isinstance(res_data, dict) and "risk_score" in res_data:
+                        st.metric("Risk Score", f"{res_data.get('risk_score')}/100")
+                        st.metric("Severity", res_data.get("severity", "LOW"))
+                        st.metric("Attack Type", res_data.get("attack_type", "NORMAL"))
+
+    with tab_telemetry:
+        col_v1, col_v2 = st.columns([1, 1])
+        with col_v1:
+            st.subheader("📊 Live Real-Time Risk Timeline")
+            if recent_events:
+                df_events = pd.DataFrame(recent_events)
+                if "timestamp" in df_events.columns and "risk_score" in df_events.columns:
+                    df_events["dt"] = pd.to_datetime(df_events["timestamp"], errors="coerce")
+                    df_sorted = df_events.dropna(subset=["dt"]).sort_values(by="dt", ascending=True)
+                    if not df_sorted.empty:
+                        df_sorted["time_str"] = df_sorted["dt"].dt.strftime("%H:%M:%S")
+                        hover_cols = [c for c in ["time_str", "ip_address", "endpoint", "action", "request_id"] if c in df_sorted.columns]
+                        fig_timeline = px.line(
+                            df_sorted,
+                            x="dt",
+                            y="risk_score",
+                            color="attack_type" if "attack_type" in df_sorted.columns else None,
+                            markers=True,
+                            hover_data=hover_cols,
+                            title="Real-Time Event Stream (Chronological)",
+                            labels={"dt": "Live Time (HH:MM:SS)", "risk_score": "Risk Score (0-100)"},
+                            template="plotly_dark",
+                        )
+                        fig_timeline.update_xaxes(tickformat="%H:%M:%S")
+                        fig_timeline.update_layout(paper_bgcolor="#111827", plot_bgcolor="#111827")
+                        st.plotly_chart(fig_timeline, width="stretch")
+                    else:
+                        st.info("No valid timestamps available yet.")
+            else:
+                st.info("Awaiting live telemetry...")
+
+        with col_v2:
+            st.subheader("🚨 Attack Type Share")
+            attack_counts = {k: v for k, v in (stats.get("attack_types", {}) or {}).items() if v > 0}
+            if attack_counts:
+                df_atk = pd.DataFrame(list(attack_counts.items()), columns=["Attack Vector", "Count"])
+                fig_pie = px.pie(
+                    df_atk,
+                    names="Attack Vector",
+                    values="Count",
+                    hole=0.4,
+                    title="Traffic & Threat Vector Share",
+                    template="plotly_dark",
+                    color_discrete_sequence=px.colors.qualitative.Pastel,
+                )
+                fig_pie.update_layout(paper_bgcolor="#111827", plot_bgcolor="#111827")
+                st.plotly_chart(fig_pie, width="stretch")
+            else:
+                st.info("No traffic events logged yet.")
+
+        st.markdown("---")
+        st.subheader("🌡️ System Peak Threat Gauge")
+        max_risk = max([e.get("risk_score", 0) for e in recent_events]) if recent_events else 0
+        fig_gauge = go.Figure(go.Indicator(
+            mode="gauge+number",
+            value=max_risk,
+            title={"text": f"Peak Event Severity Score (Threshold: {block_threshold})"},
+            gauge={
+                "axis": {"range": [0, 100]},
+                "bar": {"color": "#ef4444" if max_risk >= block_threshold else "#3b82f6"},
+                "steps": [
+                    {"range": [0, 30], "color": "rgba(34, 197, 94, 0.2)"},
+                    {"range": [30, block_threshold], "color": "rgba(234, 179, 8, 0.2)"},
+                    {"range": [block_threshold, 100], "color": "rgba(239, 68, 68, 0.2)"},
+                ],
+                "threshold": {"line": {"color": "red", "width": 4}, "thickness": 0.75, "value": block_threshold},
+            },
+        ))
+        fig_gauge.update_layout(paper_bgcolor="#111827", font={"color": "white"})
+        st.plotly_chart(fig_gauge, width="stretch")
+
+    with tab_events:
+        st.subheader("🌐 Top Attacker IP Threat Matrix")
+        if recent_events:
+            df_log = pd.DataFrame(recent_events)
+            if "ip_address" in df_log.columns and not df_log.empty:
+                if "threat_detected" not in df_log.columns:
+                    df_log["threat_detected"] = df_log["attack_type"].apply(lambda x: 1 if x != "NORMAL" else 0) if "attack_type" in df_log.columns else 0
+
+                agg_dict = {"Total_Requests": ("id", "count")}
+                if "threat_detected" in df_log.columns:
+                    agg_dict["Threats_Intercepted"] = ("threat_detected", lambda x: int(sum(x)))
+                if "risk_score" in df_log.columns:
+                    agg_dict["Max_Risk"] = ("risk_score", "max")
+                if "attack_type" in df_log.columns:
+                    agg_dict["Primary_Attack"] = ("attack_type", lambda x: x.mode().iloc[0] if not x.mode().empty else "NORMAL")
+
+                ip_summary = df_log.groupby("ip_address").agg(**agg_dict).reset_index().sort_values(by="Total_Requests", ascending=False)
+                st.dataframe(ip_summary, width="stretch")
+
+            st.markdown("---")
+            st.subheader("📋 Security Audit Event Ledger")
+            cols = ["id", "timestamp", "request_id", "ip_address", "endpoint", "attack_type", "risk_score", "severity", "action"]
+            cols = [c for c in cols if c in df_log.columns]
+            search_ip = st.text_input("Filter by Client IP or Request ID:", key="filter_multi_ip_sub")
+            filtered_df = df_log
+            if search_ip:
+                ip_match = df_log["ip_address"].astype(str).str.contains(search_ip, case=False, na=False, regex=False)
+                req_match = df_log["request_id"].astype(str).str.contains(search_ip, case=False, na=False, regex=False)
+                filtered_df = df_log[ip_match | req_match]
+            st.dataframe(filtered_df[cols], width="stretch")
+        else:
+            st.info("No security audit logs available.")
+
+    with tab_inspector:
+        st.subheader("🔎 Forensic Threat Decision Inspector")
+        if recent_events:
+            event_dict = {
+                f"ID: {e['id']} | IP: {e['ip_address']} | Req: {e['request_id']} | Type: {e['attack_type']} | Risk: {e['risk_score']}": e
+                for e in recent_events
+            }
+            selected_key = st.selectbox("Select Security Event:", list(event_dict.keys()), key="sel_inspector_multi_sub")
+            ev = event_dict[selected_key]
+
+            c1, c2 = st.columns(2)
+            with c1:
+                st.markdown("#### 📌 Request Metadata")
+                st.markdown(f"**Request ID:** `{ev.get('request_id')}`")
+                st.markdown(f"**Timestamp:** `{ev.get('timestamp')}`")
+                st.markdown(f"**Client IP:** `{ev.get('ip_address')}`")
+                st.markdown(f"**Endpoint:** `{ev.get('method')} {ev.get('endpoint')}`")
+                st.markdown(f"**User Agent:** `{ev.get('user_agent')}`")
+
+            with c2:
+                st.markdown("#### 🎯 Assessment & Decision")
+                st.markdown(f"**Primary Attack:** `{ev.get('attack_type')}`")
+                st.markdown(f"**Risk Score:** `{ev.get('risk_score')}/100`")
+                st.markdown(f"**Severity Level:** `{ev.get('severity')}`")
+                raw_conf = ev.get("confidence", 0)
+                conf_pct = int(round(raw_conf * 100)) if isinstance(raw_conf, (int, float)) and raw_conf <= 1.0 else raw_conf
+                st.markdown(f"**Confidence:** `{conf_pct}%`")
+                st.markdown(f"**Policy Action:** **`{ev.get('action')}`**")
+                sources = ev.get("detection_sources") or ev.get("detection_source") or []
+                st.markdown(f"**Sources:** `{', '.join(sources) if sources else 'None'}`")
+
+            st.markdown("---")
+            st.markdown("#### 📜 Evidence & Forensic Audit Trail")
+            evidence = ev.get("evidence", [])
+            if evidence:
+                for item in evidence:
+                    st.warning(f"• {item}")
+            else:
+                st.success("No signature or behavioral violations recorded.")
+        else:
+            st.info("No events logged for inspection.")
+
+    with tab_reports:
+        st.subheader("📄 Security Audit Report Exporter")
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        rc1, rc2, rc3 = st.columns(3)
+
+        with rc1:
+            txt_data = fetch_api("/reports/txt", "Backend offline - unable to generate TXT report.")
+            st.download_button(
+                "📥 Download TXT Audit Report",
+                data=str(txt_data),
+                file_name=f"security_report_{stamp}.txt",
+                mime="text/plain",
+                key="down_txt_sub",
+                width="stretch",
+                disabled=not is_online,
+            )
+
+        with rc2:
+            csv_data = fetch_api("/reports/csv", "id,timestamp\n")
+            st.download_button(
+                "📊 Download CSV Audit Events",
+                data=str(csv_data),
+                file_name=f"security_events_{stamp}.csv",
+                mime="text/csv",
+                key="down_csv_sub",
+                width="stretch",
+                disabled=not is_online,
+            )
+
+        with rc3:
+            pdf_gen = PDFReportGenerator()
+            pdf_bytes = pdf_gen.generate_pdf(stats, recent_events)
+            st.download_button(
+                "📑 Export Executive PDF Report",
+                data=pdf_bytes,
+                file_name=f"executive_security_report_{stamp}.pdf",
+                mime="application/pdf",
+                key="down_pdf_sub",
+                width="stretch",
+            )
+
+
+if auto_stream:
+    @st.fragment(run_every=3)
+    def live_stream_fragment_sub():
+        render_live_dashboard()
+
+    live_stream_fragment_sub()
+else:
+    render_live_dashboard()
